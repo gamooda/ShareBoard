@@ -3,6 +3,7 @@ const WORLD_WIDTH = 6000;
 const WORLD_HEIGHT = 4000;
 const MAX_NODES = 150;
 const MAX_IMAGES = 10;
+const SHORT_LINK_CACHE_KEY = 'shareboard_short_link_cache_v1';
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 2.5;
 const encoder = new TextEncoder();
@@ -31,6 +32,8 @@ let spaceDown = false;
 let saveTimer = null;
 let saveErrorShown = false;
 let currentColor = 'violet';
+let editingNodeId = null;
+let lastPointer = null;
 
 function makeId() {
     if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -45,15 +48,34 @@ function escapeHtml(value) {
     return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+
 function showToast(message, type) {
+    type = type || 'info';
+    while (toastContainer.children.length >= 4) toastContainer.firstElementChild.remove();
     const toast = document.createElement('div');
-    toast.className = 'toast' + (type ? ' ' + type : '');
-    toast.textContent = message;
+    toast.className = 'toast ' + type;
+    let icon = '';
+    if (type === 'success') {
+        icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L22 12L12 22L2 12L12 2z"/><path d="m8 12 3 3 5-6"/></svg>';
+    } else if (type === 'error') {
+        icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L22 12L12 22L2 12L12 2z"/><path d="M12 8v5m0 3h.01"/></svg>';
+    } else {
+        icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>';
+    }
+    toast.innerHTML = '<div class="toast-progress"></div><div class="toast-content"><div class="toast-icon">' + icon + '</div><div class="toast-message"></div></div>';
+    toast.querySelector('.toast-message').textContent = message;
     toastContainer.appendChild(toast);
+    requestAnimationFrame(function () { toast.classList.add('show'); });
     setTimeout(function () {
-        if (toast.parentNode) toast.remove();
-    }, 2800);
+        if (!toast.parentElement || toast.classList.contains('hide')) return;
+        toast.classList.remove('show');
+        toast.classList.add('hide');
+        const progress = toast.querySelector('.toast-progress');
+        if (progress) progress.style.animationPlayState = 'paused';
+        setTimeout(function () { if (toast.parentElement) toast.remove(); }, 350);
+    }, 3350);
 }
+
 
 function setSaveState(text, state) {
     saveState.textContent = text;
@@ -98,17 +120,19 @@ function zoomAt(clientX, clientY, nextScale) {
     scheduleSave();
 }
 
+
 function setSelected(id) {
     selectedId = id;
     world.querySelectorAll('.board-node').forEach(function (element) {
         element.classList.toggle('selected', element.dataset.id === id);
     });
     const node = id ? getNode(id) : null;
-    selectionInfo.textContent = node ? (node.type === 'image' ? 'Фотография' : 'Текстовый блок') : 'Ничего не выбрано';
+    selectionInfo.textContent = node ? (node.title || (node.type === 'image' ? 'Фото' : 'Текст')) : 'Ничего не выбрано';
     document.querySelectorAll('.color-dot').forEach(function (button) {
         button.classList.toggle('active', node ? button.dataset.color === node.color : button.dataset.color === currentColor);
     });
 }
+
 
 function updateEmptyState() {
     emptyHint.classList.toggle('hidden', board.nodes.length > 0);
@@ -123,6 +147,61 @@ function createActionButton(action, label, icon) {
     button.title = label;
     button.textContent = icon;
     return button;
+}
+
+
+function renderTextContent(container, value) {
+    container.replaceChildren();
+    const text = String(value || '');
+    const expression = /https?:\/\/[^\s<>"']+/gi;
+    let cursor = 0;
+    let match;
+    while ((match = expression.exec(text)) !== null) {
+        let url = match[0];
+        let suffix = '';
+        while (/[.,!?;:)\]]$/.test(url)) {
+            suffix = url.slice(-1) + suffix;
+            url = url.slice(0, -1);
+        }
+        if (!url) continue;
+        container.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = url;
+        container.appendChild(link);
+        if (suffix) container.appendChild(document.createTextNode(suffix));
+        cursor = match.index + match[0].length;
+    }
+    container.appendChild(document.createTextNode(text.slice(cursor)));
+}
+
+function finishTextEditing(id) {
+    const element = world.querySelector('[data-id="' + id + '"]');
+    const node = getNode(id);
+    if (!element || !node || node.type !== 'text') return;
+    const viewElement = element.querySelector('.node-text-view');
+    const textarea = element.querySelector('.node-textarea');
+    renderTextContent(viewElement, node.text);
+    viewElement.hidden = false;
+    textarea.hidden = true;
+    if (editingNodeId === id) editingNodeId = null;
+}
+
+function setTextEditing(id) {
+    const node = getNode(id);
+    if (!node || node.type !== 'text') return;
+    if (editingNodeId && editingNodeId !== id) finishTextEditing(editingNodeId);
+    editingNodeId = id;
+    setSelected(id);
+    const element = world.querySelector('[data-id="' + id + '"]');
+    const viewElement = element.querySelector('.node-text-view');
+    const textarea = element.querySelector('.node-textarea');
+    viewElement.hidden = true;
+    textarea.hidden = false;
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 }
 
 function renderNodes() {
@@ -141,10 +220,16 @@ function renderNodes() {
         toolbar.className = 'node-toolbar';
         toolbar.dataset.dragHandle = '1';
 
-        const kind = document.createElement('span');
-        kind.className = 'node-kind';
-        kind.textContent = node.type === 'image' ? 'ФОТОГРАФИЯ' : 'ТЕКСТ';
-        toolbar.appendChild(kind);
+        const title = document.createElement('input');
+        title.className = 'node-title-input';
+        title.type = 'text';
+        title.maxLength = 40;
+        title.autocomplete = 'off';
+        title.spellcheck = false;
+        title.value = node.title || (node.type === 'image' ? 'Фото' : 'Текст');
+        title.dataset.field = 'title';
+        title.setAttribute('aria-label', 'Название блока');
+        toolbar.appendChild(title);
 
         const actions = document.createElement('div');
         actions.className = 'node-actions';
@@ -159,7 +244,7 @@ function renderNodes() {
             const image = document.createElement('img');
             image.className = 'node-image';
             image.src = node.image;
-            image.alt = node.caption || 'Фотография на доске';
+            image.alt = node.caption || node.title || 'Фотография на доске';
             image.draggable = false;
             imageWrap.appendChild(image);
             element.appendChild(imageWrap);
@@ -173,6 +258,15 @@ function renderNodes() {
             caption.dataset.field = 'caption';
             element.appendChild(caption);
         } else {
+            const textView = document.createElement('div');
+            textView.className = 'node-text-view';
+            textView.tabIndex = 0;
+            textView.setAttribute('role', 'button');
+            textView.setAttribute('aria-label', 'Открыть текст для редактирования');
+            renderTextContent(textView, node.text);
+            textView.hidden = editingNodeId === node.id;
+            element.appendChild(textView);
+
             const textarea = document.createElement('textarea');
             textarea.className = 'node-textarea';
             textarea.placeholder = 'Напишите что-нибудь...';
@@ -180,6 +274,7 @@ function renderNodes() {
             textarea.value = node.text || '';
             textarea.dataset.field = 'text';
             textarea.spellcheck = true;
+            textarea.hidden = editingNodeId !== node.id;
             element.appendChild(textarea);
         }
 
@@ -194,6 +289,7 @@ function renderNodes() {
     updateEmptyState();
     setSelected(selectedId);
 }
+
 
 function scheduleSave() {
     setSaveState('Сохранение...', 'busy');
@@ -235,7 +331,8 @@ function sanitizeBoard(data) {
             y: clamp(Number(item.y) || 0, -2000, WORLD_HEIGHT + 2000),
             w: clamp(Number(item.w) || 320, 180, 1600),
             h: clamp(Number(item.h) || 220, 130, 1600),
-            color: ['violet', 'blue', 'amber', 'green', 'rose'].includes(item.color) ? item.color : 'violet'
+            color: ['violet', 'blue', 'amber', 'green', 'rose'].includes(item.color) ? item.color : 'violet',
+            title: typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 40) : (type === 'image' ? 'Фото' : 'Текст')
         };
         if (type === 'text') {
             node.text = typeof item.text === 'string' ? item.text.slice(0, 12000) : '';
@@ -286,9 +383,11 @@ function addText() {
         w: 340,
         h: 230,
         color: currentColor,
+        title: 'Текст',
         text: ''
     };
     board.nodes.push(node);
+    editingNodeId = node.id;
     renderNodes();
     setSelected(node.id);
     scheduleSave();
@@ -319,6 +418,7 @@ function duplicateNode(id) {
 function deleteNode(id) {
     board.nodes = board.nodes.filter(function (node) { return node.id !== id; });
     if (selectedId === id) selectedId = null;
+    if (editingNodeId === id) editingNodeId = null;
     renderNodes();
     scheduleSave();
 }
@@ -335,18 +435,8 @@ function applyColor(color) {
     setSelected(selectedId);
 }
 
-function resizeTextarea(textarea) {
-    if (!textarea || !textarea.classList.contains('node-textarea')) return;
-    const element = textarea.closest('.board-node');
-    const node = element ? getNode(element.dataset.id) : null;
-    if (!node) return;
-    textarea.style.height = 'auto';
-    const desired = Math.max(130, textarea.scrollHeight + 60);
-    if (desired > node.h) {
-        node.h = Math.min(1200, desired);
-        element.style.height = node.h + 'px';
-    }
-}
+
+
 
 function startPan(event) {
     gesture = {
@@ -359,6 +449,13 @@ function startPan(event) {
     workspace.classList.add('is-panning');
     try { workspace.setPointerCapture(event.pointerId); } catch (error) {}
 }
+
+
+workspace.addEventListener('pointermove', function (event) {
+    if (event.pointerType === 'mouse' || event.pointerType === 'pen') {
+        lastPointer = { x: event.clientX, y: event.clientY };
+    }
+}, { passive: true });
 
 workspace.addEventListener('pointerdown', function (event) {
     if (event.button === 2) {
@@ -385,6 +482,7 @@ workspace.addEventListener('pointerdown', function (event) {
             try { workspace.setPointerCapture(event.pointerId); } catch (error) {}
             return;
         }
+        if (event.target.closest('input,textarea,a,button,[contenteditable="true"]')) return;
         if (event.target.closest('[data-drag-handle]') && event.button === 0) {
             event.preventDefault();
             gesture = {
@@ -405,9 +503,13 @@ workspace.addEventListener('pointerdown', function (event) {
         startPan(event);
         return;
     }
-    if (event.button === 0) setSelected(null);
+    if (event.button === 0) {
+        if (event.target.closest('button,input,textarea,a,[contenteditable="true"]')) return;
+        event.preventDefault();
+        setSelected(null);
+        startPan(event);
+    }
 });
-
 workspace.addEventListener('pointermove', function (event) {
     if (!gesture) return;
     if (gesture.type === 'pan') {
@@ -465,6 +567,33 @@ world.addEventListener('click', function (event) {
     if (image) {
         viewerImage.src = image.src;
         imageViewer.hidden = false;
+        return;
+    }
+    const textView = event.target.closest('.node-text-view');
+    if (textView && !event.target.closest('a')) {
+        const element = textView.closest('.board-node');
+        if (element) setTextEditing(element.dataset.id);
+    }
+});
+
+world.addEventListener('focusout', function (event) {
+    if (event.target.dataset.field !== 'text') return;
+    const element = event.target.closest('.board-node');
+    if (!element) return;
+    const id = element.dataset.id;
+    setTimeout(function () {
+        if (editingNodeId !== id) return;
+        const active = document.activeElement;
+        if (active && active.closest('.board-node') === element && active.matches('.node-textarea')) return;
+        finishTextEditing(id);
+    }, 0);
+});
+
+world.addEventListener('keydown', function (event) {
+    if (event.target.classList.contains('node-text-view') && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        const element = event.target.closest('.board-node');
+        if (element) setTextEditing(element.dataset.id);
     }
 });
 
@@ -476,9 +605,11 @@ world.addEventListener('input', function (event) {
     if (!node) return;
     if (field === 'text') {
         node.text = event.target.value.slice(0, 12000);
-        resizeTextarea(event.target);
     } else if (field === 'caption') {
         node.caption = event.target.value.slice(0, 500);
+    } else if (field === 'title') {
+        node.title = event.target.value.trim().slice(0, 40) || (node.type === 'image' ? 'Фото' : 'Текст');
+        selectionInfo.textContent = node.title;
     }
     scheduleSave();
 });
@@ -488,47 +619,59 @@ document.getElementById('emptyAddText').addEventListener('click', addText);
 document.getElementById('addImageButton').addEventListener('click', function () { imageInput.click(); });
 document.getElementById('emptyAddImage').addEventListener('click', function () { imageInput.click(); });
 
+
 async function compressImage(file) {
     const bitmap = await createImageBitmap(file);
-    let scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height));
-    let quality = 0.78;
-    let data = '';
-    for (let attempt = 0; attempt < 7; attempt++) {
-        const width = Math.max(1, Math.round(bitmap.width * scale));
-        const height = Math.max(1, Math.round(bitmap.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const context = canvas.getContext('2d', { alpha: false });
-        if (!context) throw new Error('Браузер не поддерживает обработку изображений');
-        context.fillStyle = '#ffffff';
-        context.fillRect(0, 0, width, height);
-        context.drawImage(bitmap, 0, 0, width, height);
-        data = canvas.toDataURL('image/webp', quality);
-        if (data.length <= 150000) break;
-        if (quality > 0.5) quality -= 0.1;
-        else scale *= 0.82;
+    try {
+        let scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height));
+        let quality = 0.78;
+        let data = '';
+        for (let attempt = 0; attempt < 7; attempt++) {
+            const width = Math.max(1, Math.round(bitmap.width * scale));
+            const height = Math.max(1, Math.round(bitmap.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const context = canvas.getContext('2d', { alpha: false });
+            if (!context) throw new Error('Браузер не поддерживает обработку изображений');
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, width, height);
+            context.drawImage(bitmap, 0, 0, width, height);
+            data = canvas.toDataURL('image/webp', quality);
+            if (data.length <= 150000) break;
+            if (quality > 0.5) quality -= 0.1;
+            else scale *= 0.82;
+        }
+        if (!data || !data.startsWith('data:image/')) throw new Error('Не удалось обработать изображение');
+        if (data.length > 250000) throw new Error('Изображение слишком большое даже после сжатия');
+        return data;
+    } finally {
+        bitmap.close();
     }
-    bitmap.close();
-    if (!data || !data.startsWith('data:image/')) throw new Error('Не удалось обработать изображение');
-    if (data.length > 250000) throw new Error('Изображение слишком большое даже после сжатия');
-    return data;
 }
 
-imageInput.addEventListener('change', async function () {
-    const files = Array.from(imageInput.files || []);
-    imageInput.value = '';
+
+
+async function addImageFiles(inputFiles, clientPoint) {
+    const files = Array.from(inputFiles || []).filter(function (file) {
+        return file && typeof file.type === 'string' && file.type.startsWith('image/');
+    });
     if (!files.length) return;
     const imageCount = board.nodes.filter(function (node) { return node.type === 'image'; }).length;
-    if (imageCount + files.length > MAX_IMAGES) {
-        showToast('На одной доске можно разместить не более ' + MAX_IMAGES + ' фотографий.', 'error');
+    const availableImages = MAX_IMAGES - imageCount;
+    const availableNodes = MAX_NODES - board.nodes.length;
+    const allowed = Math.max(0, Math.min(availableImages, availableNodes));
+    if (allowed <= 0) {
+        showToast('Достигнут лимит фотографий или блоков на доске.', 'error');
         return;
     }
-    const center = getBoardCenter();
+    if (files.length > allowed) showToast('Добавлено не более ' + allowed + ' фотографий из выбранных.', 'info');
+    const rect = workspace.getBoundingClientRect();
+    const center = clientPoint
+        ? { x: (clientPoint.x - rect.left - view.x) / view.scale, y: (clientPoint.y - rect.top - view.y) / view.scale }
+        : getBoardCenter();
     let added = 0;
-    for (const file of files) {
-        if (!file.type.startsWith('image/')) continue;
-        if (board.nodes.length >= MAX_NODES) break;
+    for (const file of files.slice(0, allowed)) {
         try {
             const data = await compressImage(file);
             const bitmap = await createImageBitmap(dataUrlToBlob(data));
@@ -545,22 +688,60 @@ imageInput.addEventListener('change', async function () {
                 w: Math.round(width),
                 h: Math.round(height),
                 color: currentColor,
+                title: file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 40) : 'Фото',
                 image: data,
                 caption: '',
                 aspect: aspect
             });
             added++;
         } catch (error) {
-            showToast(file.name + ': ' + (error.message || 'ошибка обработки'), 'error');
+            showToast((file.name || 'Изображение') + ': ' + (error.message || 'ошибка обработки'), 'error');
         }
     }
     if (added) {
+        selectedId = board.nodes[board.nodes.length - 1].id;
         renderNodes();
-        setSelected(board.nodes[board.nodes.length - 1].id);
         scheduleSave();
         showToast('Добавлено фотографий: ' + added, 'success');
     }
+}
+
+imageInput.addEventListener('change', async function () {
+    const files = Array.from(imageInput.files || []);
+    imageInput.value = '';
+    await addImageFiles(files);
 });
+
+document.addEventListener('paste', function (event) {
+    const target = event.target;
+    if (target && target.closest && target.closest('input,textarea,[contenteditable="true"]')) return;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files = [];
+    const seen = new Set();
+    if (clipboard.items) {
+        Array.from(clipboard.items).forEach(function (item) {
+            if (item.kind !== 'file' || !item.type || !item.type.startsWith('image/')) return;
+            const file = item.getAsFile();
+            if (file && !seen.has(file)) {
+                seen.add(file);
+                files.push(file);
+            }
+        });
+    }
+    if (clipboard.files) {
+        Array.from(clipboard.files).forEach(function (file) {
+            if (file.type && file.type.startsWith('image/') && !seen.has(file)) {
+                seen.add(file);
+                files.push(file);
+            }
+        });
+    }
+    if (!files.length) return;
+    event.preventDefault();
+    addImageFiles(files, lastPointer);
+});
+
 
 function dataUrlToBlob(dataUrl) {
     const parts = dataUrl.split(',');
@@ -596,7 +777,7 @@ workspace.addEventListener('wheel', function (event) {
 }, { passive: false });
 
 document.addEventListener('keydown', function (event) {
-    const editing = event.target.matches('input,textarea,[contenteditable="true"]');
+    const editing = event.target.matches('input,textarea,[contenteditable="true"]') || event.target.closest('.node-text-view');
     if (event.code === 'Space' && !editing) {
         spaceDown = true;
         event.preventDefault();
@@ -706,6 +887,7 @@ function serializeBoard() {
     });
 }
 
+
 async function generateShareUrl() {
     const base = window.location.href.split('#')[0];
     const json = serializeBoard();
@@ -726,6 +908,107 @@ async function generateShareUrl() {
     candidates.sort(function (a, b) { return a.url.length - b.url.length; });
     return candidates[0].url;
 }
+
+function getCachedShortLink(longUrl) {
+    try {
+        const cached = JSON.parse(localStorage.getItem(SHORT_LINK_CACHE_KEY) || 'null');
+        const valid = cached && cached.longUrl === longUrl && typeof cached.shortUrl === 'string' && /^https:\/\/(?:4lin\.uk|v\.gd|is\.gd)\/[A-Za-z0-9]+$/i.test(cached.shortUrl);
+        return valid ? cached.shortUrl : '';
+    } catch (error) {
+        return '';
+    }
+}
+
+function cacheShortLink(longUrl, shortUrl) {
+    try {
+        localStorage.setItem(SHORT_LINK_CACHE_KEY, JSON.stringify({ longUrl: longUrl, shortUrl: shortUrl }));
+    } catch (error) {}
+}
+
+async function requestShortLink4Lin(longUrl) {
+    const controller = new AbortController();
+    const timeout = setTimeout(function () { controller.abort(); }, 7000);
+    try {
+        const endpoint = 'https://4lin.uk/api.php?action=shorten&url=' + encodeURIComponent(longUrl);
+        const response = await fetch(endpoint, { method: 'GET', mode: 'cors', cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        if (!data || data.success !== true || typeof data.short_url !== 'string' || !/^https:\/\/4lin\.uk\/[A-Za-z0-9]+$/i.test(data.short_url)) {
+            throw new Error(data && (data.message || data.error) ? data.message || data.error : 'Некорректный ответ сервиса');
+        }
+        return data.short_url;
+    } catch (error) {
+        if (error.name === 'AbortError') throw new Error('4lin.uk: превышено время ожидания');
+        throw new Error('4lin.uk: ' + (error.message || 'соединение не установлено'));
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+function requestShortLinkJsonp(longUrl, host) {
+    return new Promise(function (resolve, reject) {
+        const callbackName = 'shareBoardShort_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2);
+        const script = document.createElement('script');
+        let finished = false;
+        let timeout = null;
+        function cleanup() {
+            if (finished) return;
+            finished = true;
+            if (timeout) clearTimeout(timeout);
+            script.onerror = null;
+            if (script.parentNode) script.parentNode.removeChild(script);
+            try { delete window[callbackName]; } catch (error) { window[callbackName] = undefined; }
+        }
+        timeout = setTimeout(function () {
+            cleanup();
+            reject(new Error(host + ': превышено время ожидания'));
+        }, 6000);
+        window[callbackName] = function (data) {
+            const shortUrl = data && data.shorturl;
+            let valid = false;
+            try {
+                const parsed = new URL(shortUrl);
+                valid = parsed.protocol === 'https:' && parsed.hostname === host && /^\/[A-Za-z0-9]+$/.test(parsed.pathname);
+            } catch (error) {}
+            if (!data || data.errorcode || !valid) {
+                const message = data && data.errormessage ? data.errormessage : 'Некорректный ответ сервиса';
+                cleanup();
+                reject(new Error(host + ': ' + message));
+                return;
+            }
+            cleanup();
+            resolve(shortUrl);
+        };
+        script.onerror = function () {
+            cleanup();
+            reject(new Error(host + ': соединение не установлено'));
+        };
+        script.src = 'https://' + host + '/create.php?format=json&callback=' + encodeURIComponent(callbackName) + '&url=' + encodeURIComponent(longUrl);
+        document.head.appendChild(script);
+    });
+}
+
+async function shortenShareLink(longUrl) {
+    const cached = getCachedShortLink(longUrl);
+    if (cached) return cached;
+    const providers = [
+        function () { return requestShortLink4Lin(longUrl); },
+        function () { return requestShortLinkJsonp(longUrl, 'v.gd'); },
+        function () { return requestShortLinkJsonp(longUrl, 'is.gd'); }
+    ];
+    const errors = [];
+    for (const provider of providers) {
+        try {
+            const shortUrl = await provider();
+            cacheShortLink(longUrl, shortUrl);
+            return shortUrl;
+        } catch (error) {
+            errors.push(error.message || 'Неизвестная ошибка');
+        }
+    }
+    throw new Error(errors.join(' | '));
+}
+
 
 async function copyText(value) {
     try {
@@ -766,10 +1049,33 @@ document.getElementById('shareButton').addEventListener('click', async function 
     }
 });
 
+
 document.getElementById('copyUrlButton').addEventListener('click', async function () {
     const copied = await copyText(shareUrl.value);
     showToast(copied ? 'Ссылка скопирована' : 'Не удалось скопировать ссылку', copied ? 'success' : 'error');
 });
+
+document.getElementById('shortenUrlButton').addEventListener('click', async function () {
+    const button = this;
+    const previous = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Сокращаю...';
+    try {
+        const fullUrl = await generateShareUrl();
+        shareUrl.value = fullUrl;
+        const shortUrl = await shortenShareLink(fullUrl);
+        shareUrl.value = shortUrl;
+        const copied = await copyText(shortUrl);
+        showToast(copied ? 'Короткая ссылка скопирована' : 'Короткая ссылка создана', copied ? 'success' : 'info');
+    } catch (error) {
+        showToast('Не удалось сократить ссылку. Полная ссылка осталась в поле.', 'error');
+    } finally {
+        button.disabled = false;
+        button.textContent = previous;
+    }
+});
+
+
 document.getElementById('closeSharePanel').addEventListener('click', function () {
     sharePanel.hidden = true;
 });
@@ -804,6 +1110,7 @@ async function openSharedBoard() {
         const imported = await decodeShareHash();
         if (!imported) return false;
         board = imported;
+        editingNodeId = null;
         boardTitle.value = board.title;
         selectedId = null;
         renderNodes();
@@ -822,6 +1129,7 @@ async function openSharedBoard() {
 document.getElementById('newBoardButton').addEventListener('click', function () {
     if (board.nodes.length && !window.confirm('Создать новую доску? Текущий черновик будет заменён. Скопируйте ссылку, если хотите сохранить его отдельно.')) return;
     board = { title: 'Моя доска', nodes: [] };
+    editingNodeId = null;
     boardTitle.value = board.title;
     selectedId = null;
     view.scale = 1;
