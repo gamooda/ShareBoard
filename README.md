@@ -14,7 +14,11 @@ A lightweight static visual board. Add text blocks and photos, arrange them free
 
 ## Run locally
 
-Open `index.html` through a local static server, or publish the repository with GitHub Pages.
+Open `index.html` through a local static server.
+
+## Publish with GitHub Pages
+
+The repository includes a GitHub Actions deployment workflow. In repository Settings → Pages, set Build and deployment → Source to GitHub Actions. Every push to `main` will then deploy the site.
 
 ## Data and privacy
 
