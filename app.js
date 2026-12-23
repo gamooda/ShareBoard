@@ -439,6 +439,7 @@ function applyColor(color) {
 
 
 function startPan(event) {
+    if (editingNodeId) finishTextEditing(editingNodeId);
     gesture = {
         type: 'pan',
         startX: event.clientX,
@@ -713,8 +714,6 @@ imageInput.addEventListener('change', async function () {
 });
 
 document.addEventListener('paste', function (event) {
-    const target = event.target;
-    if (target && target.closest && target.closest('input,textarea,[contenteditable="true"]')) return;
     const clipboard = event.clipboardData;
     if (!clipboard) return;
     const files = [];
