@@ -2,7 +2,7 @@ const STORAGE_KEY = 'shareboard_draft_v1';
 const WORLD_WIDTH = 6000;
 const WORLD_HEIGHT = 4000;
 const MAX_NODES = 150;
-const MAX_IMAGES = 25;
+const MAX_IMAGES = 10;
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 2.5;
 const encoder = new TextEncoder();
@@ -223,7 +223,7 @@ function sanitizeBoard(data) {
     const seen = new Set();
     for (const item of data.nodes.slice(0, MAX_NODES)) {
         if (!item || typeof item !== 'object') continue;
-        const id = typeof item.id === 'string' ? item.id.slice(0, 80) : makeId();
+        const id = typeof item.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(item.id) ? item.id : makeId();
         if (seen.has(id)) continue;
         seen.add(id);
         const type = item.type === 'image' ? 'image' : item.type === 'text' ? 'text' : null;
@@ -241,7 +241,7 @@ function sanitizeBoard(data) {
             node.text = typeof item.text === 'string' ? item.text.slice(0, 12000) : '';
         } else {
             if (typeof item.image !== 'string' || !/^data:image\/(webp|jpeg|png|gif);base64,[A-Za-z0-9+/=]+$/i.test(item.image)) continue;
-            if (item.image.length > 1800000) continue;
+            if (item.image.length > 500000) continue;
             node.image = item.image;
             node.caption = typeof item.caption === 'string' ? item.caption.slice(0, 500) : '';
             node.aspect = clamp(Number(item.aspect) || 1, 0.1, 10);
@@ -500,17 +500,18 @@ async function compressImage(file) {
         canvas.width = width;
         canvas.height = height;
         const context = canvas.getContext('2d', { alpha: false });
+        if (!context) throw new Error('Браузер не поддерживает обработку изображений');
         context.fillStyle = '#ffffff';
         context.fillRect(0, 0, width, height);
         context.drawImage(bitmap, 0, 0, width, height);
         data = canvas.toDataURL('image/webp', quality);
-        if (data.length <= 360000) break;
+        if (data.length <= 150000) break;
         if (quality > 0.5) quality -= 0.1;
         else scale *= 0.82;
     }
     bitmap.close();
     if (!data || !data.startsWith('data:image/')) throw new Error('Не удалось обработать изображение');
-    if (data.length > 850000) throw new Error('Изображение слишком большое даже после сжатия');
+    if (data.length > 250000) throw new Error('Изображение слишком большое даже после сжатия');
     return data;
 }
 
@@ -808,16 +809,18 @@ async function openSharedBoard() {
         renderNodes();
         centerBoard();
         saveLocal();
+        history.replaceState(null, '', window.location.pathname + window.location.search);
         showToast('Доска загружена из ссылки', 'success');
         return true;
     } catch (error) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
         showToast('Не удалось открыть доску: ' + (error.message || 'ошибка данных'), 'error');
         return false;
     }
 }
 
 document.getElementById('newBoardButton').addEventListener('click', function () {
-    if (board.nodes.length && !window.confirm('Создать новую доску? Текущий черновик останется в браузере только до следующего сохранения.')) return;
+    if (board.nodes.length && !window.confirm('Создать новую доску? Текущий черновик будет заменён. Скопируйте ссылку, если хотите сохранить его отдельно.')) return;
     board = { title: 'Моя доска', nodes: [] };
     boardTitle.value = board.title;
     selectedId = null;
