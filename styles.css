@@ -657,3 +657,5 @@ body {
     .share-url-row .button { flex: 1; }
     .node-title-input { font-size: 9px; }
 }
+
+.node-title-input { flex: 1; min-width: 0; }
