@@ -728,12 +728,9 @@ document.addEventListener('paste', function (event) {
             }
         });
     }
-    if (clipboard.files) {
+    if (!files.length && clipboard.files) {
         Array.from(clipboard.files).forEach(function (file) {
-            if (file.type && file.type.startsWith('image/') && !seen.has(file)) {
-                seen.add(file);
-                files.push(file);
-            }
+            if (file.type && file.type.startsWith('image/')) files.push(file);
         });
     }
     if (!files.length) return;
