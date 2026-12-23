@@ -9,7 +9,7 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231a1428'/%3E%3Crect x='11' y='13' width='42' height='38' rx='8' fill='%237c3aed'/%3E%3Cpath d='M21 25h22M21 33h14M21 41h18' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 <script defer src="https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js"></script>
 <script defer src="app.js"></script>
@@ -38,6 +38,7 @@
     </div>
     <div class="share-url-row">
         <input id="shareUrl" type="text" readonly aria-label="Ссылка на доску">
+        <button class="button button-quiet" id="shortenUrlButton" type="button">Сократить</button>
         <button class="button button-primary" id="copyUrlButton" type="button">Копировать</button>
     </div>
     <button class="share-close" id="closeSharePanel" type="button" aria-label="Закрыть">×</button>
@@ -59,7 +60,7 @@
         <button class="color-dot color-rose" data-color="rose" type="button" aria-label="Розовый"></button>
     </div>
     <div class="toolbar-spacer"></div>
-    <span class="toolbar-hint"><kbd>Пробел</kbd> + перетаскивание — перемещение доски</span>
+    <span class="toolbar-hint">ЛКМ по пустому месту — перемещение доски</span>
 </nav>
 
 <main class="workspace" id="workspace" tabindex="0" aria-label="Рабочая область доски">
